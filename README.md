@@ -1,2 +1,3 @@
-# wfschedule
-Private workflow scheduler for wheretogo
+# Automation utilities
+
+Small scheduled automation workflows.
