@@ -1,0 +1,25 @@
+name: Dispatch wheretogo collection
+
+# 公开仓库只负责稳定的 cron；实际采集代码、活动数据和站点仍在私有 wheretogo。
+# GitHub cron 使用 UTC；分钟与北京时间相同。
+on:
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger private collection workflow
+        env:
+          GH_TOKEN: ${{ secrets.WHERETOGO_DISPATCH_TOKEN }}
+        run: |
+          curl --fail --silent --show-error --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/zjtvoid/wheretogo/actions/workflows/scheduled-collect.yml/dispatches \
+            --data {ref:main}
