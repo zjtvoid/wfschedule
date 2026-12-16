@@ -1,23 +1,76 @@
-name: Scheduled automation
+name: Refresh private WhereToGo data
 
 on:
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
 
-permissions: {}
+# Cloudflare Cron dispatches this workflow. There is deliberately no GitHub
+# `schedule`: one external scheduler prevents duplicate data writers.
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: wheretogo-public-data-refresh
+  cancel-in-progress: false
 
 jobs:
-  dispatch:
+  collect:
+    # Forks and arbitrary branches never receive the private-repository token.
+    if: github.repository == 'zjtvoid/wfschedule' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Trigger workflow
-        env:
-          GH_TOKEN: ${{ secrets.WHERETOGO_DISPATCH_TOKEN }}
+      - name: Check out private collector
+        uses: actions/checkout@v4
+        with:
+          repository: zjtvoid/wheretogo
+          ref: main
+          token: ${{ secrets.WHERETOGO_REPO_TOKEN }}
+          path: wheretogo
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate private collector
+        working-directory: wheretogo
         run: |
-          curl --fail --silent --show-error --request POST \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/zjtvoid/wheretogo/actions/workflows/scheduled-collect.yml/dispatches \
-            --data "{\"ref\":\"main\"}"
+          if ! python -m unittest discover -s collector/tests >/dev/null 2>&1; then
+            echo "Private collector validation failed; internal output is intentionally withheld."
+            exit 1
+          fi
+
+      - name: Collect and enrich public activity data
+        working-directory: wheretogo
+        env:
+          WHERETOGO_LLM_GATEWAY_OIDC_AUDIENCE: wheretogo-llm-gateway
+          AI_GATEWAY_URL: https://wheretogo-llm-gateway.jtvoid.workers.dev
+          COLLECT_WORKERS: '7'
+          AI_MAX_REQUESTS: '30'
+          AI_WORKERS: '1'
+        run: |
+          if ! python collector/src/wheretogo/cli.py collect \
+            --workers "$COLLECT_WORKERS" --output web/data \
+            --ai-gateway-url "$AI_GATEWAY_URL" \
+            --ai-max-requests "$AI_MAX_REQUESTS" --ai-workers "$AI_WORKERS" \
+            >"$RUNNER_TEMP/wheretogo-collector.log" 2>&1; then
+            echo "Collection failed; internal output is intentionally withheld."
+            exit 1
+          fi
+          python collector/src/wheretogo/cli.py refine-destinations --output web/data \
+            >>"$RUNNER_TEMP/wheretogo-collector.log" 2>&1
+
+      - name: Publish only generated data
+        working-directory: wheretogo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/data
+          if git diff --cached --quiet; then
+            echo "No data changes to publish."
+          else
+            git commit -m "chore(data): refresh public activities"
+            git push origin HEAD:main
+            echo "Public data updated."
+          fi
