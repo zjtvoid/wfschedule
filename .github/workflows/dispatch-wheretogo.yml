@@ -97,22 +97,19 @@ jobs:
           set -euo pipefail
           run_log="$RUNNER_TEMP/wheretogo-collector.log"
           [ -f "$run_log" ] || : > "$run_log"
-          log_worktree="$RUNNER_TEMP/wheretogo-ops-logs"
 
           if git ls-remote --exit-code origin refs/heads/ops/logs >/dev/null 2>&1; then
             git fetch --quiet origin ops/logs
-            git worktree add --quiet --detach "$log_worktree" origin/ops/logs
-            git -C "$log_worktree" switch --quiet -c ops/logs --track origin/ops/logs
+            git switch --quiet -C ops/logs --track origin/ops/logs
           else
-            git worktree add --quiet --detach "$log_worktree" HEAD
-            git -C "$log_worktree" switch --quiet --orphan ops/logs
-            git -C "$log_worktree" rm -rf . >/dev/null 2>&1
+            git switch --quiet --orphan ops/logs
+            git rm -rf . >/dev/null 2>&1
           fi
 
           run_stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
           run_name="${run_stamp}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
-          mkdir -p "$log_worktree/runs"
-          cp "$run_log" "$log_worktree/runs/${run_name}.log"
+          mkdir -p runs
+          cp "$run_log" "runs/${run_name}.log"
           {
             printf '{\n'
             printf '  "runId": "%s",\n' "$GITHUB_RUN_ID"
@@ -122,10 +119,10 @@ jobs:
             printf '  "collection": "%s",\n' "$COLLECTION_OUTCOME"
             printf '  "recordedAt": "%s"\n' "$run_stamp"
             printf '}\n'
-          } > "$log_worktree/runs/${run_name}.json"
+          } > "runs/${run_name}.json"
 
           cutoff="$(date -u -d '30 days ago' +%Y-%m-%d)"
-          for path in "$log_worktree"/runs/*; do
+          for path in runs/*; do
             [ -e "$path" ] || continue
             filename="$(basename "$path")"
             if [ "${filename:0:10}" \< "$cutoff" ]; then
@@ -133,12 +130,12 @@ jobs:
             fi
           done
 
-          git -C "$log_worktree" config user.name "github-actions[bot]"
-          git -C "$log_worktree" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$log_worktree" add runs
-          if ! git -C "$log_worktree" diff --cached --quiet; then
-            git -C "$log_worktree" commit -m "chore(ops): record collection run ${GITHUB_RUN_ID}" >/dev/null
-            git -C "$log_worktree" push --quiet origin ops/logs:ops/logs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add runs
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(ops): record collection run ${GITHUB_RUN_ID}" >/dev/null
+            git push --quiet origin ops/logs
           fi
           echo "Private operational log stored."
 
