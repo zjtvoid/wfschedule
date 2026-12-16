@@ -98,13 +98,11 @@ jobs:
           run_log="$RUNNER_TEMP/wheretogo-collector.log"
           [ -f "$run_log" ] || : > "$run_log"
 
-          if git ls-remote --exit-code origin refs/heads/ops/logs >/dev/null 2>&1; then
-            git fetch --quiet origin ops/logs
-            git switch --quiet -C ops/logs --track origin/ops/logs
-          else
-            git switch --quiet --orphan ops/logs
-            git rm -rf . >/dev/null 2>&1
-          fi
+          # `ops/logs` is initialized once in the private repository. An
+          # explicit refspec is required because checkout uses a shallow main
+          # clone and otherwise does not create origin/ops/logs locally.
+          git fetch --quiet origin +refs/heads/ops/logs:refs/remotes/origin/ops/logs
+          git switch --quiet -C ops/logs --track origin/ops/logs
 
           run_stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
           run_name="${run_stamp}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}"
